@@ -1,0 +1,363 @@
+BUILD THIS APP IN ONE GO: "NABD AI 360 | نبض" — a smart home energy & water app (hackathon prototype, Energy & Sustainability track)
+
+=====================================================================
+0) GOAL AND NON-NEGOTIABLE RULES
+=====================================================================
+Build a complete, polished, clickable mobile app prototype for a villa in Abu Dhabi. Sensors on the water pipes and the electrical panel feed the app; the app finds leaks, explains the bill, predicts the next days/weeks with a real (simple) forecasting model, and lets the family act with one tap.
+
+It MUST work on the first run with zero setup:
+- React + TypeScript + Tailwind (the AI Studio default setup). No backend. No database. No login.
+- NO external chart, icon, router, date or animation libraries. Draw every chart and icon with inline SVG. Navigate with React state (a small screen stack), not a router library.
+- All numbers come from ONE file: data/mockData.ts (exact values are given below). Everything is simulated. Show the label "بيانات محاكاة / Simulated data" where this prompt says so.
+- Every button and link must DO something (navigate, toggle with undo, or show a toast). The only exception: the "Upload House Plan" button on Home is visual only (no action).
+- Bilingual: Arabic (default, RTL) and English (LTR). Every visible string, aria-label and placeholder must exist in both languages (pairs given below as  "Arabic" / "English"). Arabic copy is Gulf (Emirati) dialect — keep it exactly as written.
+- Numbers always use Western digits with en-US grouping in both languages (1,010 not ١٬٠١٠).
+- This is NOT a chatbot app. The advisor chat is one small feature inside a full app.
+- No TODOs, no placeholder screens, no lorem ipsum, no console errors. Before you finish, walk through the ACCEPTANCE CHECKLIST at the end and fix anything that fails.
+
+=====================================================================
+1) FILE STRUCTURE
+=====================================================================
+- index.tsx, App.tsx
+- data/mockData.ts            (all data below, typed)
+- i18n/strings.ts             (ar + en dictionaries; t(key) helper; month/day names)
+- store/AppStore.tsx          (React context + useReducer, see section 4)
+- lib/forecast.ts             (seeded data generator + forecasting model, section 9)
+- lib/advisorEngine.ts        (rule-based answers, section 7)
+- components/: PhoneFrame, BottomNav, ScreenHeader, Toast, Card, Badge, SegmentedTabs, Icon (inline SVG set)
+- screens/: Home, Energy, Advisor, Water, Forecast, Sensors, SensorDetail, Store, Alerts, Optimize
+
+Layout:
+- On desktop: center a phone frame 390×844 (rounded 36px, subtle shadow) on a #E9ECEB background. On a real phone (width < 500px): full screen, no frame.
+- Inside the frame: a scrollable content area + fixed bottom nav (76px) + toast layer above the nav.
+- Each screen scrolls inside the frame; hide the scrollbar.
+- Root element gets dir="rtl" lang="ar" or dir="ltr" lang="en". Use logical Tailwind utilities (ms-/me-/ps-/pe-/start-/end-/text-start) so the layout mirrors automatically.
+
+=====================================================================
+2) DESIGN SYSTEM (calm, minimal, NOT "AI-looking": no gradients on cards, no glow, no emoji in UI)
+=====================================================================
+Font: "IBM Plex Sans Arabic" from Google Fonts (400, 500, 600, 700) for both languages.
+Colors:
+- App background #F4F6F5 (home sheet #F5F6F4). Card #FFFFFF, radius 16px, shadow 0 1px 2px rgba(23,33,31,0.06).
+- Text #17211F, secondary #5B6763, body grey #33403C, borders #E3E8E6, input borders #D0D7D4, track grey #EEF1F0.
+- Primary (teal) #0F6E64, hover #0B5249, light tint #EEF6F5.
+- Electricity amber #B54708 (tint #FEF6E7, dark text #93370D).
+- Water blue #2E7BC4 (text #175CD3, tint #E8F1FB, dark #1849A9).
+- Danger #D92D20 / #B42318 (tint #FEF3F2, border #FECDCA, dark #912018).
+- Warning #F79009 (tint #FFFAEB, border #FEDF89, badge bg #FEF0C7, badge text #7A2E0E).
+- Success #087443 / #085D3A (tint #ECFDF3).
+- Offline grey #5B6763.
+Rules: touch targets ≥ 44px; badges 11px bold, radius 6px, padding 2px 8px; section titles 15–16px bold; small labels 11–12px grey; buttons radius 12px, height 44px, bold 14px.
+
+Bottom nav (white, top border #E3E8E6), 5 tabs with inline SVG icons (house, lightning bolt, chat bubble, water drop, trending-up arrow):
+"الرئيسية" / "Home" → Home
+"الطاقة" / "Energy" → Energy
+"اسأل" / "Ask" → Advisor
+"الماء" / "Water" → Water
+"التنبؤ" / "Forecast" → Forecast
+Active tab: teal + bold. Inactive: #5B6763. Label 12px.
+
+Inner screen header: square 44px white back button with border (chevron points RIGHT in Arabic, LEFT in English, aria-label "رجوع" / "Back"), title 20px bold, subtitle 12px grey, optional small badge at the end. Back = previous screen (or Home).
+
+Toast: dark pill #17211F, white 14px semibold text, a 24px green (#12B76A) circle with a white check on the start side, positioned 16px from the sides and 88px from the bottom, role="status", auto-hides after 2.8s (a new toast replaces the old one and restarts the timer).
+
+Arrows inside text links ("←") must flip to "→" in English.
+
+=====================================================================
+3) LANGUAGE
+=====================================================================
+- Small segmented toggle [ع | En] in the Home top row: container white 94% opacity, radius 10px, padding 2px; each button 28px high, min-width 30px, 12px bold; active = teal background + white text; aria-pressed; aria-labels "العربية" and "English".
+- Choice is stored in localStorage key "nabd-lang" ("ar" | "en"), read on start, applied to ALL screens instantly (dir, text, chevrons, arrows, nav labels, month/day names, toasts, advisor replies).
+- Arabic is the default.
+
+=====================================================================
+4) SHARED STATE (store/AppStore.tsx) — state survives navigation during the session
+=====================================================================
+lang; toast; valveClosed {g:boolean, f:boolean}; acSet24:boolean; techBooked:boolean; advisorDone: Record<"problem-option", boolean>; addedDevices: Record<roomId, {name, watts, hours, kwh}[]>; addedFixtures: Record<sensorId, {name, litersPerDay}[]>; sensorOrdered:boolean; installOption: 0|1; optimizeOff: Record<actionId, boolean>; advisor chat messages; forecast UI state (horizon, compare months, selected weather group, weather actions on/off).
+Link these so the app feels connected:
+- Closing the bathroom 1 line in Water or in Advisor is the SAME state (valveClosed.g); master bath line = valveClosed.f.
+- Setting the kids' AC to 24° in Energy or Advisor is the SAME state (acSet24). Booking the AC technician in Energy or Advisor is the SAME state (techBooked).
+
+=====================================================================
+5) MOCK DATA (data/mockData.ts) — use EXACTLY these values
+=====================================================================
+Home: villa "فيلا العائلة" / "Family Villa". Tariffs used in the app: electricity 0.30 AED/kWh, water 0.01 AED/L.
+This month so far: electricity 294 AED, 980 kWh, "↑ 12% عن الشهر الماضي" / "↑ 12% vs last month"; water 230 AED, 23,000 L, "↑ 31% · بسبب التسريب" / "↑ 31% · due to the leak". Expected month end ~1,010 AED.
+Last 6 months bill (AED) [electricity, water]:
+Feb [240, 240], Mar [285, 250], Apr [360, 270], May [426, 295], Jun [468, 370], Jul (expected) [525, 485].
+Sensors: 15 total (10 water S1–S10, 5 electricity E1–E5): 9 working, 5 need attention (S4, S5, S8, S9, E4), 1 offline (S6).
+
+Rooms (electricity this month, kWh) — each device: [name AR / EN, kWh, note AR / EN, highlight?]:
+- majlis "المجلس" / "Majlis": AC "المكيف"/"AC" 240 "8 ساعات باليوم"/"8 h/day"; Lights "الإضاءة"/"Lights" 25 "6 ساعات"/"6 hours"; TV "التلفزيون"/"TV" 15 "4 ساعات"/"4 hours".  (total 280)
+- master "غرفة النوم الرئيسية" / "Master bedroom": AC 190 "9 ساعات باليوم"/"9 h/day"; Lights 12 "3 ساعات"/"3 hours"; "الشواحن والأجهزة"/"Chargers and devices" 8 "طول اليوم"/"All day". (210)
+- kids "غرفة الأطفال" / "Kids' room" — flag "↑35%" in red, card border #FECDCA: AC 178 "14 ساعة باليوم · المعتاد 9"/"14 h/day · usually 9" (name shown in red); Lights 10 "5 ساعات"/"5 hours"; "الشاشات والألعاب"/"Screens and games" 12 "3 ساعات"/"3 hours". (200)
+- kitchen "المطبخ" / "Kitchen": "الثلاجة"/"Fridge" 65 "24 ساعة"/"24 hours"; "الفرن والميكروويف"/"Oven and microwave" 35 "ساعة باليوم"/"1 h/day"; Lights 13 "5 ساعات"/"5 hours". (113)
+- laundry "الغسيل والسخان" / "Laundry and heater": "سخان الماء"/"Water heater" 120 "مجدول: الصبح والليل"/"Scheduled: morning and night"; "الغسالة والمجفف"/"Washer and dryer" 57 "4 مرات بالأسبوع"/"4 times a week". (177)
+(980 kWh total.)
+
+Water pipe map (coordinates are px inside a 350×360 map; x from the LEFT, always physical, never mirrored):
+GROUND FLOOR "الطابق الأرضي" / "Ground floor" — 6 sensors, MAJOR leak (red):
+ rooms [x,y,w,h,name]: [12,12,150,120,"المطبخ"/"Kitchen"], [188,12,150,120,"الحمام 1"/"Bathroom 1"], [12,144,100,80,"الغسيل والسخان"/"Laundry and heater"], [124,144,214,80,"الصالة"/"Living room"], [12,262,326,86,"الحديقة"/"Garden" (light green bg #F1F8F3)]
+ pipes [x,y,w,h]: [20,238,300,4], [108,60,4,180], [58,180,4,60], [248,60,4,180], [198,240,4,80]; dashed irrigation line [40,319,280] (3px dashed)
+ source badge at [318,226] "عداد"/"Meter" (dark 32×26 badge)
+ leak pipe segment x=248, y=84, height 94 (colored red over the blue pipe); pulsing leak marker "!" at (250,133), 30px
+ sensors (center x,y): S1 (290,240) "حساس الخط الرئيسي"/"Main line sensor", loc "بعد العداد"/"After the meter", 6.6 L/min
+  S2 (110,100) "حساس المطبخ"/"Kitchen sensor", "تحت المغسلة"/"Under the sink", 0.0 L/min
+  S3 (60,196) "حساس سخان الماء"/"Water heater sensor", "غرفة الغسيل"/"Laundry room", 0.4 L/min
+  S4 (250,196) "حساس الحمام 1 – أسفل"/"Bathroom 1 sensor – low", "بداية خط الحمام"/"Start of bathroom line", 6.2 L/min
+  S5 (250,66) "حساس الحمام 1 – أعلى"/"Bathroom 1 sensor – high", "قرب الدش"/"Near the shower", 5.8 L/min
+  S6 (200,300) OFFLINE "حساس الري"/"Irrigation sensor", "خط الحديقة"/"Garden line", "—"
+ leak info: badge "تسريب"/"Leak"; title "تسريب في أنبوب الحمام 1"/"Leak in the bathroom 1 pipe"; line "بين S4 و S5 · ≈ 576 لتر/يوم · ~170 درهم/شهر"/"Between S4 and S5 · ≈ 576 L/day · ~170 AED/month"; stats: "يدخل S4"/"Into S4" 6.2 L/min, "يوصل S5"/"Reaches S5" 5.8 L/min, "الفاقد"/"Lost" 0.4 L/min; action "اقفل الماء الحين"/"Shut off water".
+FIRST FLOOR "الطابق الأول" / "First floor" — 4 sensors, MINOR leak (orange):
+ rooms: [12,12,190,128,"غرفة النوم الرئيسية"/"Master bedroom"], [214,12,124,128,"حمام الماستر"/"Master bath"], [12,156,150,110,"غرفة الأطفال"/"Kids' room"], [174,156,164,110,"حمام 3"/"Bath 3"], [12,278,326,70,"الممر"/"Hallway"]
+ pipes: [20,146,300,4], [274,40,4,108], [254,148,4,92], [60,148,4,40]; source badge at [314,134] "صاعد"/"Riser"
+ leak segment x=274, y=64, height 52 (orange); leak marker at (276,90), 24px
+ sensors: S7 (296,148) "حساس خط الطابق الأول"/"First floor line sensor", "بعد الصاعد"/"After the riser", 1.3 L/min
+  S8 (276,50) "حساس حمام الماستر – أعلى"/"Master bath sensor – high", "خلف المغسلة"/"Behind the sink", 1.2 L/min
+  S9 (276,126) "حساس حمام الماستر – أسفل"/"Master bath sensor – low", "بداية الخط"/"Start of the line", 1.3 L/min
+  S10 (256,228) "حساس حمام 3"/"Bath 3 sensor", "تحت المغسلة"/"Under the sink", 0.0 L/min
+ leak info: badge "تسريب خفيف"/"Minor leak"; title "تسريب خفيف في حمام الماستر"/"Minor leak in the master bath"; line "بين S9 و S8 · ≈ 144 لتر/يوم · ~43 درهم/شهر"/"Between S9 and S8 · ≈ 144 L/day · ~43 AED/month"; stats "يدخل S9" 1.3, "يوصل S8" 1.2, "الفاقد" 0.1 (L/min); action "اقفل خط الحمام"/"Shut the bathroom line".
+
+What is on each sensor (fixtures) [name AR/EN, liters per day, note AR/EN, kind]:
+S1: "المطبخ"/"Kitchen" 218 "S2 · المغسلة والصحون والفلتر"/"S2 · sink, dishwasher and filter"; "الحمام 1"/"Bathroom 1" 330 "S4 و S5 · بدون التسريب"/"S4 and S5 · without the leak"; "الغسيل والسخان"/"Laundry and heater" 290 "S3"; "الحديقة"/"Garden" 320 "S6 · آخر قراءة"/"S6 · last reading"; "الطابق الأول"/"First floor" 610 "S7"; "التسريب"/"The leak" 576 "بين S4 و S5"/"Between S4 and S5" (leak)
+S2: "المغسلة الرئيسية"/"Main sink" 160 "تقريباً 25 مرة باليوم"/"About 25 times a day"; "غسالة الصحون"/"Dishwasher" 40 "دورة وحدة باليوم"/"One cycle a day"; "فلتر ماء الشرب"/"Drinking water filter" 18 "للشرب والطبخ"/"For drinking and cooking"
+S3: "سخان الماء"/"Water heater" 220 "الماي الحار للحمامات والمطبخ"/"Hot water for bathrooms and kitchen"; "الغسالة"/"Washing machine" 70 "4 مرات بالأسبوع"/"4 times a week"
+S4: "السيفون"/"Toilet flush" 90 "تقريباً 15 مرة باليوم"/"About 15 times a day"; "المغسلة"/"Sink" 40 "غسيل اليدين والوضوء"/"Hand washing and wudu"; "التسريب"/"The leak" 576 "وصلة تالفة خلف الجدار"/"Damaged joint behind the wall" (leak)
+S5: "الدش"/"Shower" 180 "4 أشخاص · 7 دقايق للشخص"/"4 people · 7 min each"; "الشطاف"/"Bidet spray" 20 "طول اليوم"/"All day"
+S6: "رشاشات الحديقة"/"Garden sprinklers" 300 "آخر قراءة قبل يومين"/"Last reading 2 days ago"; "حنفية الحوش"/"Yard tap" 20 "غسيل السيارة والحوش"/"Car and yard washing"
+S7: "حمام الماستر"/"Master bath" 380 "S8 و S9"/"S8 and S9"; "حمام 3"/"Bath 3" 230 "S10"; "التسريب الخفيف"/"Minor leak" 144 "حمام الماستر"/"Master bath" (minor)
+S8: "المغسلة المزدوجة"/"Double sink" 60 "الصبح والليل"/"Morning and night"; "الدش"/"Shower" 150 "شخصين"/"2 people"
+S9: "السيفون"/"Toilet flush" 70 "تقريباً 12 مرة باليوم"/"About 12 times a day"; "البانيو"/"Bathtub" 50 "مرتين بالأسبوع"/"Twice a week"; "التسريب الخفيف"/"Minor leak" 144 "بين S9 و S8"/"Between S9 and S8" (minor)
+S10: "المغسلة"/"Sink" 30 "غسيل اليدين"/"Hand washing"; "الدش"/"Shower" 120 "الأطفال"/"The kids"; "السيفون"/"Toilet flush" 60 "تقريباً 10 مرات باليوم"/"About 10 times a day"
+
+=====================================================================
+6) SCREENS
+=====================================================================
+
+----- 6.1 HOME -----
+Hero (250px tall, full width): if I attach a photo of the house, use it as the hero (object-fit cover, center 45%). If no photo is attached, draw a clean flat SVG illustration of a modern two-floor villa on a soft sky background (no external image URLs).
+Overlaid top row (14px from top, 16px sides, one line, gap 8px):
+ 1. Teal pill 40px: lightning icon + "حسّن استهلاكك" / "Optimize usage" → Optimize screen.
+ 2. Small white pill 34px, 11px semibold: upload icon (arrow up into tray) + "ارفع مخطط البيت" / "Upload House Plan" — VISUAL ONLY, does nothing.
+ 3. Spacer, then the [ع | En] toggle at the end.
+Above the bottom of the hero, on the start side: white (94%) card radius 14px: small grey greeting ("صباح الخير"/"Good morning" before 12:00, otherwise "مساء الخير"/"Good evening") and h1 "فيلا العائلة"/"Family Villa" 17px bold. Under it a white chip (radius 16px, 12px semibold) with a red dot: "3 تنبيهات في البيت · شوف المكان" / "3 alerts at home · see where" → Water.
+Sheet below overlaps the hero by 22px with top radius 22px, padding 18px 20px, gap 12px:
+A) Row: "فاتورة هذا الشهر حتى الآن"/"This month's bill so far" (16px bold) + end: "المتوقع ~1,010 درهم"/"Expected ~1,010 AED" (12px grey).
+B) Two cards side by side (each a link): Electricity (amber icon tile) "الكهرباء"/"Electricity", "294 درهم", "980 kWh", red trend line → Energy. Water (blue icon tile) "الماء"/"Water", "230 درهم", "23,000 لتر"/"23,000 L", red trend → Water.
+C) Chart card "الكهرباء والماء · آخر 6 أشهر"/"Last 6 months" + legend (amber "كهرباء"/"Electricity", blue "ماء"/"Water") + hint "مرّر الماوس أو اضغط على أي شهر"/"Hover or tap any month".
+ - 6 month columns (buttons), each with 2 bars 13px wide (amber, blue), height = value × 80/525 px, rounded top 4px, short month label under (فبر/مار/أبر/ماي/يون/يول — Feb…Jul). Selected column gets #EEF1F0 background and bold label. Default selected: July.
+ - Select on hover (mouseenter), focus AND click/tap.
+ - Floating tooltip above the columns (reserve 64px height): white card, border #DDE3E0, radius 10px, shadow, 150px wide, centered over the selected column and clamped inside the card; content: month full name bold ("يوليو (متوقع)"/"July (est.)" for July), then a row "● كهرباء … 525 درهم", then "● ماء … 485 درهم" (label at start, value at end).
+ - Detail row (grey #F5F6F4, radius 10px): month name bold · "المجموع"/"Total" + total AED bold · change vs previous month at the end: "↑ 21% عن اللي قبله"/"↑ 21% vs prev." red when up, green "↓" when down, "أول شهر"/"First month" for Feb. (Totals: 480, 535, 630, 721, 838, 1,010.)
+D) Card "تنبيهات مهمة"/"Important alerts" + "الكل"/"All" link → Alerts. Three rows (dot, title 14px semibold, subtitle 12px grey, chevron):
+ red: "تسريب في أنبوب الحمام 1"/"Leak in bathroom 1 pipe" — "الطابق الأرضي · ≈ 576 لتر/يوم"/"Ground floor · ≈ 576 L/day" → Water (ground floor)
+ orange: "تسريب خفيف في حمام الماستر"/"Minor leak in master bath" — "الطابق الأول · ≈ 144 لتر/يوم"/"First floor · ≈ 144 L/day" → Water (first floor)
+ amber: "مكيف غرفة الأطفال +35%"/"Kids' room AC +35%" — "أعلى من المعتاد · شوف الحل"/"Above normal · see the fix" → Energy
+E) Card link → Sensors: teal sensor icon tile, "حالة الحساسات"/"Sensor status", "9 تعمل · 5 تحتاج انتباه · 1 معطّل"/"9 working · 5 need attention · 1 offline" (green / amber / red text).
+
+----- 6.2 ENERGY (tab "الطاقة") -----
+Header "الكهرباء"/"Electricity", subtitle "هذا الشهر حتى الآن · اضغط على أي غرفة"/"This month so far · tap any room".
+Card: "المصروف حتى الآن"/"Spent so far" 294 درهم (26px bold), "980 kWh · المتوقع ~560 درهم"/"980 kWh · expected ~560 AED"; end side: "عن الشهر الماضي"/"vs last month" +12% (red).
+Warning card (tint #FFFAEB, border #FEDF89): badge "انتبه"/"Heads up", title "مكيف غرفة الأطفال زايد 35%"/"Kids' room AC is up 35%", text "يشتغل 14 ساعة باليوم بدل 9. السبب الأرجح: الفلتر وسخ أو هوا حار داخل من الشباك."/"Runs 14 hours a day instead of 9. Most likely a dirty filter or hot air coming in from the window."
+ Button (dark brown #7A2E0E) "شوف الحل"/"See the fix" ↔ "إخفاء الحل"/"Hide the fix" toggles a white panel:
+  "الحل في 3 خطوات"/"The fix in 3 steps": 1 "نظّف فلتر المكيف (10 دقايق، ماي وصابون)"/"Clean the AC filter (10 min, soap and water)"; 2 "اضبط الحرارة على 24° بدل 21°"/"Set it to 24° instead of 21°"; 3 "سكّر الشباك والستارة وقت الظهر"/"Close the window and curtain at midday" (teal numbered circles).
+  Green box: "التوفير المتوقع"/"Expected saving" — "~60 kWh · ~18 درهم/شهر".
+  When acSet24: line "✓ المكيف مضبوط على 24° الحين"/"✓ The AC is set to 24° now".
+  Two buttons: primary "اضبط المكيف على 24°"/"Set the AC to 24°" ↔ (white outline) "رجّعه على 21°"/"Set it back to 21°"; toasts "تم ضبط مكيف غرفة الأطفال على 24° · توفير ~18 درهم/شهر"/"Kids' room AC set to 24° · saves ~18 AED/month" and "تم إرجاع مكيف غرفة الأطفال على 21°"/"Kids' room AC set back to 21°".
+  Outline button "احجز فني تكييف"/"Book an AC technician" ↔ "ألغِ حجز الفني"/"Cancel the technician"; toasts "تم حجز فني تكييف · بيتواصل معك خلال ساعة"/"AC technician booked · they will call within an hour" and "تم إلغاء حجز فني التكييف"/"AC technician booking cancelled".
+Section "الاستهلاك حسب الغرفة"/"Usage by room" (end: "kWh · درهم"/"kWh · AED").
+Accordion: one card per room (only one open at a time; default open = Kids' room). Header button (aria-expanded): name (+ red flag), "<kWh> · <AED> د" (AED = kWh×0.3 rounded), chevron rotating 180° when open, and a 6px progress bar (width = kWh/280, max 100%; amber, red for the flagged room).
+Open room shows device rows: name (14px semibold), note (12px grey), end: "<kWh> kWh · <AED> د".
+At the END of every open room: dashed teal button with a round "+" icon: "أضف جهاز"/"Add a device". It opens an inline form (grey #F5F6F4 panel):
+ - Title "أضف جهاز في <room>"/"Add a device in <room>"
+ - Quick chips (fill the form; selected chip turns teal): "مكيف شباك"/"Window AC" 1500 W 8 h; "تلفزيون"/"TV" 120 W 4 h; "سخان قهوة"/"Coffee maker" 1000 W 1 h; "لمبة LED"/"LED bulb" 10 W 6 h. (Fill the name in the CURRENT language.)
+ - Inputs: "اسم الجهاز"/"Device name" (placeholder "مثلاً: سخان قهوة"/"e.g. Coffee maker"); two columns "القدرة (واط)"/"Power (watts)" and "ساعات باليوم"/"Hours per day" (0–24, step 0.5).
+ - Live preview row "بيصرف تقريباً"/"Will use about": "<kWh> kWh بالشهر · ~<AED> درهم" / "<kWh> kWh/month · ~<AED> AED" where kWh/month = W × h × 30 / 1000, AED = kWh × 0.3; show "—" until valid.
+ - Buttons: "أضف الجهاز"/"Add device" (submit) and "إلغاء"/"Cancel".
+ - Validation toasts: "اكتب اسم الجهاز"/"Type the device name", "اكتب قدرة الجهاز بالواط"/"Type the device power in watts", "الساعات لازم تكون بين 0 و 24"/"Hours must be between 0 and 24".
+ - On add: the device appears at the end of the room list with note "<W> واط · <hours>"/"<W> W · <h> h/day", the room total and bar update, toast "تمت إضافة <name> في <room> · <kWh> kWh بالشهر"/"Added <name> in <room> · <kWh> kWh/month".
+ - Added devices have a 32px "×" button (aria "احذف <name>"/"Remove <name>") → removes it + toast "تم حذف <name> من <room>"/"Removed <name> from <room>".
+
+----- 6.3 ADVISOR (tab "اسأل") -----
+Header "المستشار الذكي"/"Smart advisor", subtitle "يحلل كل مشكلة ويقارن الحلول، والقرار لك"/"Analyzes each problem and compares fixes. You decide."
+Three problem chips (3 equal columns, 44px; selected = dark #17211F with white text; each has a colored dot): "الحمام 1"/"Bathroom 1" (red), "حمام الماستر"/"Master bath" (orange), "مكيف الأطفال"/"Kids' AC" (amber).
+Problem card (border tinted): badge + title + where line + analysis. Then "اختر الحل المناسب"/"Pick the right fix" and 3 option cards (radio style; selected border 2px teal; first option has green badge "ينصح به"/"Recommended"), each with 3 mini columns "التكلفة"/"Cost", "الأثر"/"Effect", "الخطر"/"Risk" (risk colored: low green #085D3A, medium #93370D, high #912018).
+Under options: big primary CTA (depends on option) + outline link button to the place.
+Option types:
+ (a) ACTION option: CTA toggles done/undone with toasts; when done the CTA becomes white with teal border showing the undo label.
+ (b) STEPS option: CTA "اعرض خطوات…" toggles a steps panel (CTA label becomes "إخفاء الخطوات"/"Hide steps"; scroll the panel into view inside the screen); panel lists numbered steps and a final outline button that shows a toast.
+DATA:
+P1 Bathroom 1 — badge "تسريب"/"Leak" (red); title "تسريب في أنبوب الحمام 1"/"Leak in the bathroom 1 pipe"; where "الطابق الأرضي · بين S4 و S5 · ≈ 576 لتر/يوم"/"Ground floor · between S4 and S5 · ≈ 576 L/day"; analysis "الفرق بين الحساسين ثابت 0.4 ل/د حتى والحنفيات مسكّرة. السبب الأرجح وصلة تالفة خلف الجدار."/"The gap between the two sensors stays at 0.4 L/min even with all taps closed. Most likely a damaged joint behind the wall."; place link "شوف المكان"/"See where" → Water ground floor.
+ O1 (action, recommended) "اقفل خط الحمام واطلب سبّاك اليوم"/"Shut the bathroom line and get a plumber today"; cost "150–250 درهم"; effect "يوقف 100%"/"Stops 100%"; risk "منخفض"/"Low"; CTA "اقفل الخط واحجز سبّاك"/"Shut the line and book a plumber"; done toast "تم قفل خط الحمام 1 وحجز سبّاك · يوصلك اليوم 4:00 العصر"/"Bathroom 1 line shut and plumber booked · arriving today at 4:00 PM"; undo label "افتح خط الحمام 1"/"Reopen bathroom 1 line"; undo toast "تم فتح خط الحمام 1 · السبّاك لسا محجوز"/"Bathroom 1 line reopened · the plumber is still booked". (Sets valveClosed.g.)
+ O2 (steps) "إصلاح مؤقت بشريط عزل"/"Temporary fix with sealing tape"; "~20 درهم"; "يقلل ~70%"/"Cuts ~70%"; "متوسط"/"Medium"; CTA "اعرض خطوات الإصلاح المؤقت"/"Show the temporary fix steps"; steps: "سكّر محبس الحمام 1 (تحت المغسلة)"/"Close the bathroom 1 valve (under the sink)", "نشّف الأنبوب مكان التسريب بقطعة قماش"/"Dry the pipe at the leak with a cloth", "لف شريط العزل 5 لفات مشدودة فوق التسريب"/"Wrap the tape tightly 5 times over the leak", "افتح المحبس وراقب الفرق بين S4 و S5 ساعة"/"Open the valve and watch the S4–S5 gap for an hour"; final button "خلصت الإصلاح"/"I finished the fix" → toast "تم! بنراقب S4 و S5 ونخبرك إذا التسريب وقف"/"Done! We'll watch S4 and S5 and tell you if the leak stops".
+ O3 (action) "أجّل الإصلاح"/"Delay the fix"; "0 الحين"/"0 now"; "−170 درهم/شهر"; "عالي"/"High"; CTA "ذكّرني بعد أسبوع"/"Remind me in a week"; toast "تم · بنذكّرك بعد أسبوع. التأجيل يكلفك ~40 درهم بالأسبوع"/"Done · we'll remind you in a week. Waiting costs ~40 AED a week"; undo "ألغِ التذكير"/"Cancel reminder" → "تم إلغاء التذكير"/"Reminder cancelled".
+P2 Master bath — badge "تسريب خفيف"/"Minor leak" (orange); title "تسريب خفيف في حمام الماستر"; where "الطابق الأول · بين S9 و S8 · ≈ 144 لتر/يوم"; analysis "فرق صغير 0.1 ل/د يصير حتى بالليل. غالباً وصلة المغسلة مرخية أو جلدة السيفون تسرّب نقط."/"A small 0.1 L/min gap, even at night. Usually a loose sink joint or a dripping flush seal."; place → Water first floor.
+ O1 (steps, recommended) "شد الوصلة أو غيّر جلدة السيفون بنفسك"/"Tighten the joint or replace the flush seal yourself"; "~15 درهم"; "يوقف ~90%"/"Stops ~90%"; "منخفض"; CTA "اعرض خطوات الإصلاح"/"Show the fix steps"; steps "سكّر محبس المغسلة تحت الحوض"/"Close the sink valve under the basin", "شد صامولة الوصلة ربع لفة بالمفتاح"/"Tighten the joint nut a quarter turn with a wrench", "إذا التسريب من السيفون، غيّر الجلدة (~15 درهم)"/"If the leak is from the flush, replace the seal (~15 AED)", "افتح الماي وراقب الحساس S8 ربع ساعة"/"Turn the water on and watch sensor S8 for 15 min"; final "خلصت الإصلاح" → "تم! بنراقب S9 و S8 ونخبرك إذا التسريب وقف".
+ O2 (action) "اطلب سبّاك"/"Call a plumber"; "100–150 درهم"; "يوقف 100%"; "منخفض"; CTA "احجز سبّاك"/"Book a plumber"; toast "تم حجز سبّاك لحمام الماستر · بكرة 10:00 الصبح"/"Plumber booked for the master bath · tomorrow 10:00 AM"; undo "ألغِ حجز السبّاك"/"Cancel the plumber" → "تم إلغاء حجز السبّاك"/"Plumber booking cancelled".
+ O3 (action) "أجّل الإصلاح"; "0 الحين"; "−43 درهم/شهر"; "متوسط"; CTA "ذكّرني بعد أسبوع"; toast "تم · بنذكّرك بعد أسبوع"/"Done · we'll remind you in a week"; undo "ألغِ التذكير".
+P3 Kids' AC — badge "استهلاك عالي"/"High usage"; title "مكيف غرفة الأطفال زايد 35%"; where "الطابق الأول · حساس الدائرة E4 · 14 ساعة باليوم بدل 9"/"First floor · circuit sensor E4 · 14 h/day instead of 9"; analysis "الغرفة تاخذ وقت أطول عشان تبرد. السبب الأرجح الفلتر وسخ أو هوا حار داخل من الشباك."/"The room takes longer to cool. Most likely a dirty filter or hot air from the window."; place "شوف الغرفة"/"See the room" → Energy (kids open).
+ O1 (steps, recommended) "نظّف الفلتر بنفسك واضبطه على 24°"/"Clean the filter yourself and set it to 24°"; "مجاناً"/"Free"; "−18 درهم/شهر"; "منخفض"; CTA "اعرض خطوات تنظيف الفلتر"/"Show filter cleaning steps"; steps "طفّ المكيف من الريموت"/"Switch the AC off with the remote", "طلّع الفلتر واغسله بماي وصابون"/"Take out the filter and wash it with soap and water", "نشّفه 30 دقيقة ورجّعه مكانه"/"Let it dry 30 min and put it back", "شغّل المكيف واضبطه على 24°"/"Turn the AC on and set it to 24°"; final button "اضبط المكيف على 24°"/"Set the AC to 24°" → sets acSet24 + toast "تم ضبط مكيف غرفة الأطفال على 24° · توفير ~18 درهم/شهر".
+ O2 (action) "فني تكييف (تنظيف كامل)"/"AC technician (full clean)"; "~80 درهم"; "−21 درهم/شهر"; "منخفض"; CTA "احجز فني تكييف"; toasts as in Energy; undo "ألغِ حجز الفني". (Uses techBooked.)
+ O3 (action) "خلّه مثل ما هو"/"Leave it as it is"; "0 الحين"; "+18 درهم/شهر"; "متوسط"; CTA "ذكّرني بعد أسبوع"; toast "تم · بنذكّرك بعد أسبوع"; undo "ألغِ التذكير".
+
+Chat card "اسأل المستشار"/"Ask the advisor" (end: "يجاوب من بيانات بيتك"/"Answers from your home's data"):
+ - First bubble (advisor, grey #F1F4F3): "هلا! اسألني أي شي عن بيتك: الفاتورة، التسريب، المكيفات، الحساسات أو توقعات بكرة."/"Hi! Ask me anything about your home: the bill, leaks, ACs, sensors or tomorrow's forecast."
+ - User bubbles teal on the end side; advisor bubbles grey on the start side (max 88% width, 13px, line-height 1.6). Advisor bubbles can carry a link under them ("<label> ←") that navigates.
+ - "المستشار يكتب…"/"Advisor is typing…" indicator for 650 ms before each answer.
+ - Suggestion chips: "كم فاتورتي؟"/"How much is my bill?", "وين التسريب؟"/"Where is the leak?", "كيف أوفّر؟"/"How can I save?", "شو بيصير بكرة؟"/"What happens tomorrow?" — tapping asks it.
+ - Input + send button (form submit; Enter works; placeholder "اكتب سؤالك… مثلاً: كم فاتورتي؟"/"Type a question… e.g. How much is my bill?"; send icon arrow flips with direction; aria "إرسال"/"Send"). Auto-scroll to the newest message.
+ - Answers come from section 7. If the answer has a "problem" field, switch the problem chips above to that problem (option 1, steps closed).
+
+----- 6.4 WATER (tab "الماء") -----
+Header "خريطة أنابيب البيت"/"Home pipe map", subtitle "<floor> · <n> حساسات · اضغط على أي نقطة"/"<floor> · <n> sensors · tap any point", badge "محاكاة"/"Simulated".
+Floor tabs (segmented, grey track): "الطابق الأرضي" with red dot, "الطابق الأول" with orange dot.
+Map (350×360, #FAFBFA, border, radius 16, dir="ltr" so coordinates stay physical): dashed room rectangles (border 1.5px dashed #C9D3CF, radius 10, white, room name 11px grey in the top corner — right-aligned in Arabic, left in English), blue pipes (#2E7BC4), the meter/riser badge, the colored leak segment, the pulsing "!" leak button (aria "مكان التسريب"/"Leak location"; CSS scale pulse 1.2s), and sensor pins (28px circles, green #087443 or grey #5B6763 when offline, white 3px ring; selected ring 4px #17211F; 44px hit area; label S1…S10, 10px bold white).
+Hover/focus a pin → floating tooltip (pointer-events none, 180px, white card with shadow, above the pin if y>100 else below, clamped inside the map, text in the current direction): "<id> · <name>" bold, "<n> مصادر · <total> لتر/يوم"/"<n> sources · <total> L/day", teal hint "اضغط عشان تشوف التفاصيل"/"Click to see details". Mouse leave hides it.
+Click a pin → select it and smoothly scroll the info card into view.
+Legend: "يعمل"/"Working" (green), "تسريب"/"Leak" (red), "تسريب خفيف"/"Minor leak" (orange), "معطّل"/"Offline" (grey), "أنبوب"/"Pipe" (blue bar).
+Info card (default = the floor's leak):
+ LEAK selected: badge + title + line; 3 stat tiles; buttons: valve toggle (red for major / teal for minor) "اقفل الماء الحين"/"Shut off water" ↔ "افتح الماء مرة ثانية"/"Turn the water back on" (ground) and "اقفل خط الحمام"/"Shut the bathroom line" ↔ "افتح خط الحمام"/"Open the bathroom line" (first). When closed the line text becomes "المحبس مقفول الحين · التسريب واقف"/"Valve is closed now · leak stopped". Toasts: ground close "تم قفل محبس الحمام 1 · التسريب وقف وبنراقب S5"/"Bathroom 1 valve closed · leak stopped, watching S5"; ground open "تم فتح محبس الحمام 1 · انتبه، التسريب بيرجع"/"Bathroom 1 valve opened · careful, the leak will return"; first close "تم قفل خط حمام الماستر · بنراقب S8"/"Master bath line closed · watching S8"; first open "تم فتح خط حمام الماستر · التسريب الخفيف بيرجع"/"Master bath line opened · the minor leak will return". Second button (outline link) "وش الحل؟"/"What's the fix?" → Advisor with that problem selected.
+ SENSOR selected: badge "يعمل"/"Working" (green) or "معطّل"/"Offline" (grey); title "<id> · <name>"; line = location (+ " · ما يرسل قراءات"/" · not sending readings" if offline); stats "القراءة"/"Reading", "الحالة"/"Status" ("سليم"/"Healthy" or "معطّل"/"Offline"), "آخر اتصال"/"Last seen" ("الحين"/"now" or "قبل يومين"/"2 days ago"). Offline → teal button "اطلب حساس بديل"/"Order a replacement sensor" → SensorDetail.
+  Then a divider and section title "وش موجود على هذا الحساس"/"What's on this sensor" (for S1 and S7: "وين يروح الماي من هنا"/"Where the water goes from here") with end text "المجموع <total> لتر/يوم"/"Total <total> L/day".
+  Fixture rows: 32px icon tile with a drop icon (blue tint; red tint for leak; orange tint for minor leak), name (red/brown for leaks), note, end: "<L> لتر/يوم"/"<L> L/day" bold + "~<L×0.3> درهم/شهر"/"~<AED> AED/month" (monthly AED = L/day × 30 × 0.01).
+  Dashed button "+ أضف مصدر ماء على <id>"/"Add a water source on <id>" → inline form: title "مصدر جديد على <id> · <name>"/"New source on <id> · <name>"; chips "حنفية"/"Tap" 30, "غسالة صحون"/"Dishwasher" 40, "فلتر ماء"/"Water filter" 15, "دش إضافي"/"Extra shower" 120 (L/day); inputs "وش هو؟"/"What is it?" (placeholder "مثلاً: حنفية المطبخ الثانية"/"e.g. Second kitchen tap") and "كم لتر باليوم تقريباً؟"/"About how many liters a day?"; preview "بالشهر تقريباً"/"About per month": "~<L×30> لتر · ~<AED> درهم"; buttons "أضف"/"Add" and "إلغاء"/"Cancel". Validation toasts "اكتب اسم المصدر"/"Type the source name", "اكتب كم لتر باليوم تقريباً"/"Type about how many liters a day". On add: row appears with note "أضفته أنت"/"Added by you" + "×" remove; totals and the hover tooltip update; toast "تمت إضافة <name> على <id> · <L> لتر/يوم"/"Added <name> on <id> · <L> L/day"; remove toast "تم حذف <name> من <id>"/"Removed <name> from <id>".
+ Switching floors resets selection to the leak and closes the form.
+
+----- 6.5 FORECAST (tab "التنبؤ") -----
+Header "التنبؤ المستقبلي"/"Future forecast", subtitle "Future Prediction · يحذرك بدري"/"Warns you early", badge "بيانات محاكاة"/"Simulated data".
+A) COMPARE CARD (top, compact): title "مقارنة بين شهرين"/"Compare two months" + end "اختار أي شهرين"/"Pick any two months".
+ Two boxes side by side with an arrow between (← in Arabic, → in English): label "الشهر الأول"/"First month" / "الشهر الثاني"/"Second month", a native <select> (options Feb…Jul, July = "يوليو (متوقع)"/"July (est.)"), and the month total big "721 درهم". Defaults: May vs July.
+ Verdict box (role=status, centered 15px bold): "<month B> أغلى بـ <x> درهم (+<p>%)"/"<month B> costs <x> AED more (+<p>%)" (red tint) or "أرخص"/"less" (green tint, "−p%"); "نفس المبلغ"/"Same amount"; same month → "اختار شهرين مختلفين"/"Pick two different months" (neutral). p = |B−A|/A×100 rounded.
+ "ليش زادت؟"/"Why it went up" (or "ليش نقصت؟"/"Why it went down") + mini legend (amber كهرباء, blue ماء, "بالدرهم"/"in AED").
+ Rows (grid: 128px label | bar track | 40px value): label, an 8px bar whose width = |change| / biggest change (min 6%), amber for electricity parts and blue for water parts, value "+125" red / "−30" green. Show the top 3 by size, then "كل الأسباب (N)"/"All reasons (N)" ↔ "أقل"/"Show less". Ignore changes smaller than 2 AED.
+ Bill parts per month (AED) [ac, kids, heater, appl, base, garden, leak]:
+  Feb [90,0,45,105,200,40,0]; Mar [140,0,40,105,200,50,0]; Apr [222,0,30,108,205,65,0]; May [294,0,22,110,210,85,0]; Jun [335,0,18,115,245,105,20]; Jul [373,19,15,118,245,115,125].
+  Electricity parts: ac, kids, heater, appl. Water parts: base, garden, leak.
+  Monthly avg temperatures: [25,28,33,38,41,44].
+  Labels: ac → "المكيفات (الجو أحر)"/"ACs (hotter weather)" if month B is hotter else "المكيفات (الجو أبرد)"/"ACs (cooler weather)"; kids → "عطل مكيف الأطفال"/"Kids' AC fault" (if up) else "بدون عطل المكيف"/"No AC fault"; heater "سخان الماء"/"Water heater"; appl "الأجهزة والإضاءة"/"Appliances and lights"; base → "الكل بالبيت (إجازة)"/"Everyone home (holiday)" if B is Jun/Jul and A is before Jun, "قبل إجازة الصيف"/"Before the summer holiday" if the opposite, else "استهلاك البيت"/"Household use"; garden "ري الحديقة"/"Garden irrigation"; leak → "التسريب"/"The leak" (up) else "بدون التسريب"/"No leak".
+  Check: May→Jul = 721 vs 1,010, "+289 (+40%)", top rows: The leak +125, ACs (hotter) +79, Everyone home (holiday) +35.
+B) Horizon tabs (segmented): "بكرة"/"Tomorrow", "7 أيام"/"7 days" (default), "30 يوم"/"30 days". Changing the tab resets chart selection and the weather group.
+C) WEATHER CARD (follows the tab): sun icon tile; title: H=1 "طقس بكرة وتأثيره على استهلاكك"/"Tomorrow's weather and your usage"; H=7 "طقس 7 أيام وتأثيره على استهلاكك"/"7-day weather and your usage"; H=30 "طقس 30 يوم · متوسط كل أسبوع"/"30-day weather · weekly average". Sub line "أبوظبي · طقس محاكاة · كل درجة زيادة ≈ +<beta> kWh باليوم"/"Abu Dhabi · simulated weather · each +1° ≈ +<beta> kWh/day".
+ Summary (H=7 and 30): "خلال 7 أيام: 3 أيام أحر من المعدل · يومين أبرد"/"Next 7 days: 3 days hotter than normal · 2 days cooler" (count forecast days with temp − normal ≥ +1.5 / ≤ −1.5; Arabic counting words: 1 "يوم واحد", 2 "يومين", 3–10 "N أيام", 11+ "N يوم").
+ Chips: H=1 none; H=7 one chip per day (first chip "بكرة"/"Tmrw", others short weekday names أحد…سبت / Sun…Sat); H=30 four chips "أسبوع 1…4"/"Week 1…4" = days 1–7, 8–14, 15–21, 22–30 (average temp). Each chip: tiny vertical bar (8px wide, height 8+(t−36)×2.6 px; red if hot, blue if cool, dark if normal) + temperature in the same color. Selected chip: white with 2px teal border.
+ Insight box for the selected group (compare group avg temp to the model's normal temp tm):
+  HOT (≥ +1.5°): red tint, tag "حر"/"Hot", title "<day> حار <t>° · أعلى من المعدل بـ<d>°"/"<day> is hot <t>° · <d>° above normal" (weeks: "· متوسط <t>°"/"· avg <t>°"); line "الكهرباء المتوقعة <kWh> kWh · +<p>% بسبب المكيفات"/"Expected electricity <kWh> kWh · +<p>% from the ACs"; tip "برّد البيت الصبح قبل الظهر واضبط المكيفات على 24°. توفر ~<s> kWh (~<s×0.3> درهم)"/"Pre-cool the house in the morning and set the ACs to 24°. Saves ~<s> kWh (~<AED> AED)" with s = group kWh × 0.08; red button "اضبط المكيفات على 24° <when>"/"Set ACs to 24° <when>" → toast "تم · المكيفات بتنضبط على 24° <when>"/"Done · ACs will be set to 24° <when>"; second press: "ألغِ ضبط المكيفات <when>"/"Cancel AC setting <when>" → "تم إلغاء ضبط المكيفات <when>"/"AC setting cancelled <when>".
+  COOL (≤ −1.5°): blue tint, tag "أبرد"/"Cooler", title "<day> أبرد … · أقل من المعدل بـ<d>°"/"<day> is cooler … · <d>° below normal"; line "… −<p>% لأن المكيفات بتشتغل أقل"/"… −<p>% as the ACs run less"; tip "فرصة توفير: ارفع المكيفات إلى 25° وطفّ مكيفات الغرف الفاضية"/"Saving chance: raise the ACs to 25° and switch off ACs in empty rooms"; blue button "فعّل وضع التوفير <when>"/"Turn on saving mode <when>" → "تم · وضع التوفير مفعّل <when> (المكيفات على 25°)"/"Done · saving mode on <when> (ACs at 25°)"; undo "أوقف وضع التوفير <when>"/"Stop saving mode <when>" → "تم إيقاف وضع التوفير <when>"/"Saving mode stopped <when>".
+  NORMAL: grey, tag "عادي"/"Normal", title "<day> طقس عادي <t>°"/"<day> · normal weather <t>°"; line "… kWh · قريب من المعتاد"/"… kWh · close to usual"; tip "خلّ المكيفات على 24° مثل العادة"/"Keep the ACs at 24° as usual"; teal button "ذكّرني الصبح"/"Remind me in the morning" (weeks: "ذكّرني أول <week>"/"Remind me at the start of <week>") → "تم · بنذكّرك الصبح"/"Done · we will remind you in the morning"; undo "ألغِ التذكير" → "تم إلغاء التذكير".
+  <when>: day → the day name ("tomorrow" / "on Friday" in English); week → "طول الأسبوع 2"/"for week 2". The on/off state is remembered per (horizon, group).
+  p = round(temperature part of the group forecast / (group forecast − temperature part) × 100).
+D) Legend: solid line "الاستهلاك الفعلي"/"Actual usage", dashed "المتوقع"/"Expected", "اضغط على الرسم"/"Tap the chart".
+E) Two chart cards: Electricity "الكهرباء" (amber #B54708, unit kWh, rate 0.3) and Water "الماء" (blue #2E7BC4, unit "لتر"/"L", rate 0.01). Each card: big total of the forecast for H days ("1,862 kWh"), "~<AED> درهم · <±p>% عن الفترة الماضية"/"~<AED> AED · <±p>% vs previous period" (red if > +3%, green if < −3%) where previous = the last H actual days; label "المتوقع خلال H يوم"/"Expected over H days" ("المتوقع بكرة"/"Expected tomorrow" for H=1).
+ SVG chart 318×100: last 30 actual days as a solid polyline, forecast H days as a dashed polyline starting from the last actual point; y-range = [min×0.9, max×1.04]; dashed vertical "today" line labeled "اليوم"/"Today"; top label with the max value; axis labels "قبل 30 يوم"/"30 days ago", "اليوم"/"Today", end "بعد H يوم"/"In H days". Invisible column buttons over every point: hover/tap selects a point (dot with white ring). Default: today. Tooltip row under the chart: colored dot · "<weekday> · <relative> · <temp>°" ("اليوم/today", "بكرة/tomorrow", "قبل N يوم/N days ago", "بعد N يوم/in N days") · value · tag "فعلي"/"Actual" or "متوقع"/"Expected". aria-label "رسم الكهرباء: فعلي آخر 30 يوم ومتوقع"/"Electricity chart: last 30 days actual and forecast" (same for water).
+F) "ليش التوقع جي؟"/"Why this forecast?" + "· وش اللي يرفعه أو ينزّله"/"· what pushes it up or down": two blocks:
+ "الكهرباء (kWh)"/"Electricity (kWh)" total; rows "المعدل العادي"/"Normal baseline" (sum of base, plain), "الحرارة"/"Heat" (sum te), "نمط الأيام"/"Weekday pattern" (sum wk), "الاتجاه العام"/"Overall trend" (sum tr).
+ "الماء (لتر)"/"Water (L)": "المعدل العادي" (sum base − leak part), "التسريب"/"The leak" (= min(720, base of day 1) × H), "الحرارة", "نمط الأيام", "الاتجاه العام".
+ Signed values "+1,234" red, "−56" green, "0" grey.
+G) "تحذيرات مبكرة"/"Early warnings" (cards with tag badge, title, detail, teal recommendation link):
+ 1. Leak (if ≥ 3 of the last 7 nights had flow > 0.05 L/min; nights = [0.5,0.5,0.5,0.5,0.5,0.5,0.5] L/min): tag "ماء"/"Water" (red), title "التسريب بيضيّع <720×H> لتر"/"The leak will waste <n> L", detail "الماي ما وقف 7 ليالي ورا بعض (0.5 ل/د). الخسارة المتوقعة ~<n×0.01> درهم."/"Water has not stopped for 7 nights in a row (0.5 L/min). Expected loss ~<AED> AED.", rec "صلّح تسريب الحمام 1 اليوم"/"Fix the bathroom 1 leak today" → Water.
+ 2. Rising trend (if avg forecast electricity > avg of last 30 days by > 3%): tag "كهرباء"/"Electricity" (amber), title "الاستهلاك متجه للارتفاع +<x>%"/"Usage is trending up +<x>%", detail "مقارنة بمعدل آخر 30 يوم. السبب: حر يوصل <maxTemp>° ومكيف غرفة الأطفال."/"Compared to the last 30 days. Cause: heat up to <max>° and the kids room AC.", rec "نظّف الفلتر واضبطه على 24°"/"Clean the filter and set it to 24°" → Energy.
+ 3. Peak day (if H ≥ 7): tag "ذروة"/"Peak" (blue), title "أعلى يوم متوقع: <weekday> · <kWh> kWh"/"Highest expected day: <weekday> · <kWh> kWh", detail "<relative> · <temp>°. حر والمكيفات شغالة أطول."/"<Relative> · <temp>°. Hot, and the ACs run longer.", rec "شغّل الغسالة والسخان بدري وطفّ مكيفات الغرف الفاضية"/"Run the washer and heater early and switch off ACs in empty rooms" → Optimize.
+H) Footer card "كيف نتوقع؟"/"How do we forecast?": "النموذج يتعلم من آخر 60 يوم: كم يزيد استهلاكك مع كل درجة حرارة، ونمط أيام الأسبوع، والاتجاه العام. بعدين يطبقها على توقعات الطقس. البيانات والطقس محاكاة."/"The model learns from the last 60 days: how much your usage rises with each degree, your weekday pattern, and the overall trend. Then it applies that to the weather forecast. Data and weather are simulated."
+
+----- 6.6 SENSORS (from Home sensors card) -----
+Header "حالة الحساسات"/"Sensor status", subtitle "15 حساس · 10 للماء و5 للكهرباء"/"15 sensors · 10 water, 5 electricity".
+3 tiles: 9 "تعمل"/"Working" (green tint), 5 "تحتاج انتباه"/"Need attention" (amber tint), 1 "معطّل"/"Offline" (red tint).
+Section (red dot) "معطّل"/"Offline": card S6 "حساس الري"/"Irrigation sensor" "· الحديقة · الطابق الأرضي"/"· Garden · Ground floor", "لا يستجيب من يومين"/"Not responding for 2 days"; buttons "اطلب حساس بديل"/"Order a replacement sensor" → SensorDetail and "شوف مكانه"/"See where it is" → Water (select S6).
+Section (orange) "تحتاج انتباه"/"Need attention": rows [ids badge, name · floor, reason, link]: "S4 · S5" "الحمام 1"/"Bathroom 1" "· الأرضي"/"· Ground" "رصدوا تسريب بينهم · 0.4 ل/د"/"Detected a leak between them · 0.4 L/min" "شوف المكان" → Water; "S9 · S8" "حمام الماستر" "· الأول"/"· First" "تسريب خفيف بينهم · 0.1 ل/د"/"Minor leak between them · 0.1 L/min" → Water first floor; "E4" "دائرة غرفة الأطفال"/"Kids' room circuit" "· الأول" "المكيف يستهلك +35% عن المعتاد"/"The AC uses +35% more than usual" "شوف الحل" → Energy.
+Section (green) "تعمل بشكل طبيعي"/"Working normally": chips S1 "الخط الرئيسي"/"Main line", S2 "المطبخ"/"Kitchen", S3 "سخان الماء"/"Water heater", S7 "خط الطابق الأول"/"First floor line", S10 "حمام 3"/"Bath 3", E1 "لوحة الكهرباء"/"Electrical panel", E2 "دائرة المجلس"/"Majlis circuit", E3 "دائرة غرفة النوم"/"Bedroom circuit", E5 "دائرة المطبخ"/"Kitchen circuit".
+Bottom link "متجر الحساسات · اطلب حساس جديد"/"Sensor store · order a new sensor" → Store.
+
+----- 6.7 SENSOR DETAIL -----
+Header "تفاصيل الحساس"/"Sensor details", subtitle "بديل S6 · حساس الري"/"S6 replacement · irrigation sensor" (back → Store/previous).
+Illustration tile (SVG flow sensor, aria "رسم حساس تدفق الماء"/"Drawing of a water flow sensor") with green pill "✓ متوافق مع مكان S6"/"✓ Fits the S6 spot".
+"حساس تدفق الماء الذكي"/"Smart water flow sensor", "يكشف التسريب من الفرق بين حساسين"/"Finds leaks from the difference between two sensors", price "~120 درهم".
+Specs list: "يقيس"/"Measures" "تدفق الماء باللتر/دقيقة"/"Water flow in L/min"; "نطاق القياس"/"Range" "1 – 30 لتر/دقيقة"/"1 – 30 L/min"; "الاتصال"/"Connection" "Wi‑Fi 2.4GHz"; "الطاقة"/"Power" "بطارية · حوالي سنة"/"Battery · about a year"; "الحماية"/"Protection" "مقاوم للماء والغبار"/"Water and dust resistant"; "التركيب"/"Install" "أنبوب ½ بوصة · 10 دقايق"/"½ inch pipe · 10 min"; "الضمان"/"Warranty" "سنة واحدة"/"1 year".
+"طريقة التركيب"/"Installation": radio cards "أركّبه بنفسي (فيديو 5 دقايق)"/"I'll install it (5 min video)" "مجاناً"/"Free" and "تركيب من فني"/"Technician install" "+50 درهم" (default).
+CTA "اطلب الآن · ~<170 or 120> درهم · توصيل خلال يومين"/"Order now · ~<price> AED · delivery in 2 days" → sensorOrdered: shows "✓ تم الطلب · رقم 4821 · يوصلك خلال يومين"/"✓ Ordered · no. 4821 · arrives in 2 days", toast "تم طلب حساس S6 البديل (~<price> درهم) · رقم الطلب 4821"/"S6 replacement ordered (~<price> AED) · order no. 4821"; CTA becomes red outline "ألغِ الطلب"/"Cancel order" → toast "تم إلغاء طلب الحساس"/"Sensor order cancelled".
+
+----- 6.8 STORE -----
+Header "حساساتي والمتجر"/"My sensors and store", subtitle "15 حساس · 1 معطّل"/"15 sensors · 1 offline".
+Red card: "S6 · حساس الري معطّل"/"S6 · irrigation sensor offline", "ما يرسل قراءات من يومين"/"No readings for 2 days"; buttons "اطلب حساس بديل" → SensorDetail and "أعد التشغيل"/"Restart" → toast "جاري إعادة تشغيل S6… ما استجاب، ننصح بالبديل"/"Restarting S6… no response, we recommend a replacement".
+Link row "شوف حالة كل الحساسات (15) ←"/"See all sensor statuses (15) →" → Sensors.
+"متجر الحساسات"/"Sensor store" + "أسعار تقريبية"/"Approx. prices". 2×2 product cards (icon tile, name, description, price, "التفاصيل ←"/"Details →" → SensorDetail): "حساس تدفق الماء"/"Water flow sensor" "يركب على الأنبوب ويقيس اللتر"/"Fits on the pipe and measures liters" ~120 درهم (badge "الأكثر طلباً"/"Most popular"); "حساس تسريب أرضي"/"Floor leak sensor" "تحت المغسلة والسخان"/"Under the sink and heater" ~60; "مشبك الكهرباء"/"Power clamp" "على اللوحة بدون تمديدات"/"On the panel, no rewiring" ~90 (amber); "صمام إغلاق ذكي"/"Smart shut-off valve" "يقفل الماي عند الكسر"/"Shuts the water if a pipe bursts" ~180 (teal).
+
+----- 6.9 ALERTS (Home "الكل") -----
+Header "التنبيهات"/"Alerts" + red pill "3 جديدة"/"3 new". Intro "نقارن الفاتورة والعداد والحساسات، وننبهك إذا الأرقام ما تتطابق."/"We compare the bill, the meter and the sensors, and alert you when the numbers don't match."
+Cards (badge, title, text, 3 stat tiles, link):
+1. red border, badge "عالي"/"High": "الحساس لا يطابق العداد"/"Sensor doesn't match the meter"; "احتمال تسريب قبل الحساس أو خطأ في قراءة العداد."/"Possibly a leak before the sensor or a meter reading error."; tiles "الحساس"/"Sensor" 38,700 ل, "الفاتورة"/"Bill" 44,100 ل, "الفرق"/"Difference" 14% (red); link "افحص التسريب ←"/"Check the leak →" → Water.
+2. amber, badge "متوسط"/"Medium": "مبلغ الفاتورة لا يطابق الاستهلاك"/"Bill amount doesn't match usage"; "الاستهلاك × التعرفة أقل من المبلغ المطلوب."/"Usage × tariff is less than the amount charged."; tiles "الفاتورة" 690 درهم, "المتوقع"/"Expected" 640 درهم, "الفرق" +7.8%; link "راجع الفاتورة ←"/"Review the bill →" → Energy.
+3. blue, badge "ملاحظة"/"Note": "زيادة غير معتادة في الماء"/"Unusual rise in water"; "أعلى من حد 20% المسموح مقارنة بالشهر الماضي."/"Above the 20% limit compared to last month."; tiles "يوليو"/"July" 42,300 ل, "يونيو"/"June" 32,300 ل, "الفرق" +31%; link "قارن الأشهر ←"/"Compare months →" → Forecast (scroll to the compare card, preselect Jun vs Jul).
+
+----- 6.10 OPTIMIZE (Home "حسّن استهلاكك") -----
+Header "تم تحسين الاستهلاك"/"Usage optimized", subtitle "<n> من 6 إجراءات مفعّلة"/"<n> of 6 actions on", green check circle at the end.
+4 KPI tiles: "توفير شهري"/"Monthly saving" "~<aed> درهم" (teal), "كهرباء"/"Electricity" "<kWh> kWh", "ماء"/"Water" "<L> لتر", "CO₂ أقل"/"Less CO₂" "~<kg> كغ"/"kg".
+Checklist (real checkboxes, all ON by default) with green saving on the end (grey when off):
+ "المكيف على 24°"/"AC at 24°" −180 kWh; "إطفاء المكيف في الغرف الفاضية"/"AC off in empty rooms" −70 kWh; "جدولة سخان الماء"/"Schedule the water heater" −45 kWh; "إطفاء الأجهزة الخاملة"/"Switch off idle devices" −15 kWh; "الري وقت الفجر بدل الظهر"/"Water the garden at dawn, not noon" −3,800 لتر; "تفعيل صمام التسريب"/"Turn on the leak valve" −1,400 لتر.
+ Formulas: aed = round((kWh×0.3 + L/1000×10)/5)×5; CO₂ kg = round(kWh×0.4/5)×5. (All on → 310 kWh, 5,200 L, ~145 AED, ~125 kg.)
+Buttons: "تراجع"/"Undo" (turns all off + toast "تم التراجع عن كل الإجراءات"/"All actions undone"; pressing again turns all back on with toast "تم تفعيل كل الإجراءات"/"All actions turned on") and teal "حفظ في إيصال الأثر"/"Save to impact receipt" → toast "تم حفظ الإيصال · وفرت ~<aed> درهم هالشهر"/"Receipt saved · you saved ~<aed> AED this month".
+Footer note "أرقام تجريبية · تتغير حسب فاتورتك وتعرفتك"/"Sample numbers · depend on your bill and tariff".
+
+=====================================================================
+7) ADVISOR ENGINE (lib/advisorEngine.ts) — instant, offline, always works
+=====================================================================
+Normalize the question: remove Arabic diacritics and tatweel, أ/إ/آ→ا, ة→ه, ى→ي, lowercase. has(words) = substring match; word(words) = whole-token match (tokens split on anything that is not Arabic, a–z or 0–9). Check rules IN THIS ORDER, return the first match:
+1. Sensors: has(حساس, سنسر, سناسر, s6, معطل, خربان, sensor, broken, offline) → "عندك 15 حساس: 9 تعمل، 5 تحتاج انتباه، و1 معطّل (S6 حساس الري بالحديقة، ما يستجيب من يومين). البديل ~120 درهم ويوصلك خلال يومين."/"You have 15 sensors: 9 working, 5 need attention, and 1 offline (S6, the garden irrigation sensor, silent for 2 days). A replacement is ~120 AED and arrives in 2 days." link "شوف الحساسات"/"See the sensors" → Sensors.
+2. Bill: has(فاتور, فواتير, مصروف, ادفع, دفع, bill, invoice, spend, pay) → "فاتورتك هالشهر لين الحين 524 درهم: كهرباء 294 وماي 230. المتوقع آخر الشهر ~1,010 درهم. أكبر سببين: تسريب الحمام 1 (~170 درهم/شهر) ومكيف غرفة الأطفال (+35%)."/"Your bill so far this month is 524 AED: 294 electricity and 230 water. Expected at month end: ~1,010 AED. The two biggest causes: the bathroom 1 leak (~170 AED/month) and the kids' room AC (+35%)." link "تفاصيل الكهرباء"/"Electricity details" → Energy.
+3. Weather/forecast: has(طقس, بكره, باجر, توقع, الجاي, المستقبل, الاسبوع, weather, tomorrow, forecast, predict, next week, future) or word(جو, الجو) → "بكرة متوقع حر 46° (أعلى من المعدل)، فالمكيفات بتشتغل أكثر والكهرباء بتزيد. برّد البيت الصبح قبل الظهر واضبط المكيفات على 24°. ولو ما صلحت تسريب الحمام 1 بيروح ~720 لتر بكرة."/"Tomorrow is expected to hit 46° (above normal), so the ACs will run more and electricity will go up. Pre-cool the house in the morning and set the ACs to 24°. If the bathroom 1 leak isn't fixed, ~720 L will be lost tomorrow." link "شوف التنبؤ"/"See the forecast" → Forecast.
+4. Master bath: has(ماستر, الطابق الاول, مغسله, سيفون, master, first floor, sink, toilet) → "في حمام الماستر (الطابق الأول) تسريب خفيف بين S9 و S8: 0.1 ل/د ≈ 144 لتر/يوم (~43 درهم/شهر). غالباً وصلة المغسلة مرخية، وتقدر تصلحه بنفسك بـ ~15 درهم. حدّثت لك الحلول فوق."/"There's a minor leak in the master bath (first floor) between S9 and S8: 0.1 L/min ≈ 144 L/day (~43 AED/month). Usually a loose sink joint you can fix yourself for ~15 AED. I updated the options above." link "شوف المكان" → Water first floor; problem = 2.
+5. Leak/water: has(تسريب, تسرب, يسرب, ماي, ماء, مويه, حمام, انبوب, leak, water, pipe, bath) → "أهم شي الحين تسريب الحمام 1 (الطابق الأرضي) بين S4 و S5: 576 لتر/يوم ≈ 170 درهم/شهر. أنصحك تقفل خط الحمام وتطلب سبّاك اليوم. وفي بعد تسريب خفيف في حمام الماستر (144 لتر/يوم)."/"The most urgent issue is the bathroom 1 leak (ground floor) between S4 and S5: 576 L/day ≈ 170 AED/month. I suggest shutting the bathroom line and getting a plumber today. There's also a minor leak in the master bath (144 L/day)." link "شوف المكان" → Water; problem = 1.
+6. AC: has(مكيف, تكييف, فلتر, حار, بارد, اطفال, air con, filter, kids, cooling) or word(حر, برد, الحر, ac, hot, cold, heat) → "مكيف غرفة الأطفال يشتغل 14 ساعة باليوم بدل 9 (+35%). نظّف الفلتر واضبطه على 24° وبتوفر ~60 kWh (~18 درهم) بالشهر. حدّثت لك الحلول فوق."/"The kids' room AC runs 14 hours a day instead of 9 (+35%). Clean the filter and set it to 24° to save ~60 kWh (~18 AED) a month. I updated the options above." link "شوف الغرفة"/"See the room" → Energy; problem = 3.
+7. Saving: has(وفر, توفير, قلل, خفض, احسن, تحسين, اقتصاد, save, saving, reduce, lower, optimi, cut) → "أسرع 3 خطوات توفر لك ~231 درهم بالشهر: صلّح تسريب الحمام 1 (~170)، صلّح تسريب حمام الماستر (~43)، ونظّف فلتر مكيف الأطفال واضبطه 24° (~18)."/"The 3 quickest steps save you ~231 AED a month: fix the bathroom 1 leak (~170), fix the master bath leak (~43), and clean the kids' AC filter and set it to 24° (~18)." link "حسّن استهلاكك"/"Optimize usage" → Optimize.
+8. Money: has(درهم, فلوس, سعر, غالي, money, cost, price, expensive, how much) or word(كم, بكم, aed) → "لين الحين صرفت 524 درهم هالشهر (كهرباء 294 + ماي 230)، والمتوقع ~1,010 درهم لو ما تغيّر شي."/"So far you've spent 524 AED this month (294 electricity + 230 water). Expected ~1,010 AED if nothing changes." link "تفاصيل الكهرباء" → Energy.
+9. Electricity/rooms: has(كهربا, غرفه, مجلس, استهلاك, kwh, electric, room, majlis, usage, consum, power) → "استهلاك الكهرباء هالشهر 980 kWh. أكثر غرفة: المجلس 280 kWh، بعدها غرفة النوم الرئيسية 210، وغرفة الأطفال 200 (زايدة 35%)."/"Electricity this month is 980 kWh. Top room: the majlis at 280 kWh, then the master bedroom at 210, and the kids' room at 200 (up 35%)." link "حسب الغرفة"/"By room" → Energy.
+10. Greeting: has(سلام, هلا, مرحبا, هاي, صباح, مساء, شلونك, كيفك, hello, hey, good morning, good evening) or word(hi) → "هلا والله! اسألني عن فاتورتك، التسريب، المكيفات، الحساسات، أو شو بيصير بكرة."/"Hi there! Ask me about your bill, leaks, ACs, sensors, or what happens tomorrow."
+11. Default → "ما لقيت جواب دقيق لسؤالك. أقدر أساعدك في: الفاتورة، التسريب، المكيفات، الحساسات، التوفير، والتوقعات."/"I couldn't find an exact answer. I can help with: your bill, leaks, ACs, sensors, saving, and forecasts."
+(Note "السلام عليكم" must hit the greeting, not the money rule — that's why "كم" is a whole-word check.)
+Answer in the current UI language. Store answers by rule id, not by text, so switching language re-renders old answers in the new language.
+
+OPTIONAL Gemini layer (must never break the app): if a Gemini API key is available in the AI Studio environment (process.env.API_KEY or GEMINI_API_KEY), load @google/genai with a dynamic import() inside try/catch and send: system instruction = "You are NABD, a home energy & water advisor for a villa in Abu Dhabi. Answer ONLY from this JSON home data. Max 3 short sentences. Reply in Gulf Arabic if the user writes Arabic, otherwise English. Never invent numbers." + JSON of mockData summary. Use the default fast Gemini model available in AI Studio. Timeout 8 s. Still run the rule engine to pick the link/problem. On any error, missing key, or timeout → use the rule-engine text silently. Show a tiny grey tag under advisor bubbles: "Gemini" or "محلي"/"Local".
+
+=====================================================================
+8) LINKS BETWEEN SCREENS (all must work)
+=====================================================================
+Home: Optimize pill → Optimize; alert chip → Water; bill cards → Energy / Water; alert rows → Water ground / Water first / Energy; "الكل" → Alerts; sensors card → Sensors.
+Water: "وش الحل؟" → Advisor (matching problem); offline sensor → SensorDetail.
+Advisor: place links; chat links.
+Forecast: warning recs → Water / Energy / Optimize.
+Sensors → SensorDetail / Water / Energy / Store. Store → SensorDetail / Sensors. Alerts → Water / Energy / Forecast.
+Navigating to Water with a target floor/sensor selects it.
+
+=====================================================================
+9) FORECAST MODEL (lib/forecast.ts) — implement exactly, deterministic
+=====================================================================
+Seeded PRNG (LCG): seed = 20261216; rnd() { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }
+Days are relative to the real current date. dow(offset) = weekday of today+offset (0=Sunday). Weekend = Friday(5) and Saturday(6).
+N = 60 past days (index i = 0..59, offset = i − 59; offset 0 = today).
+1) Temperatures (°C), 90 values in this order: for i in 0..89: temp[i] = round(42 + 1.6·sin(i/6.5) + (rnd()−0.5)·2.4). Then overwrite the 30 forecast days temp[60+j] with this simulated weather-service outlook: [46,45,43,40,39,41,44, 45,46,47,46,45,44,45, 40,39,39,40,41,40,39, 42,43,43,42,44,43,42,43,42].
+2) Meter history (same rnd stream, electricity then water each day), for i in 0..59 with T = temp[i], d = dow(i−59):
+ e = 14 + 2.6·(T−30) + 0.12·i; if weekend e *= 1.12; if offset > −12 e += 5 (kids' AC fault); e *= 1 + (rnd()−0.5)·0.08.
+ w = 1150 + 18·(T−42); if weekend w *= 1.15; w *= 1 + (rnd()−0.5)·0.12; if offset > −10 w += 576 (bathroom 1 leak); if offset > −5 w += 144 (master bath leak).
+3) Model (run for electricity and water separately), y = 60 values:
+ mean = avg(y); weekday factor f[d] = avg(y on weekday d) / mean; deseasonalized ds = y / f[weekday].
+ Temperature regression (OLS) of ds on temp[0..59]: beta = Σ(t−tm)(ds−dm) / Σ(t−tm)²; tm = mean temp; dm = mean ds.
+ adj = ds − beta·(temp − tm). level = mean of the last 7 adj.
+ Trend: OLS slope of the last 21 adj values vs index; damping phi = 0.85.
+ For h = 1..30: acc += phi^h; fd = f[dow(h)]; tr = slope·acc; te = beta·(temp[59+h] − tm);
+  forecast[h] = (level + tr + te)·fd; parts[h] = { base: level, wk: level·(fd−1), tr: tr·fd, te: te·fd }.
+ Return { forecast, parts, beta, tm }. Use electricity beta (≈ 3.2) for the weather line and electricity tm as "normal" temperature.
+Format numbers with toLocaleString('en-US') after rounding.
+
+=====================================================================
+10) ACCEPTANCE CHECKLIST (verify all before finishing)
+=====================================================================
+[ ] App loads with no errors and no API key; Arabic RTL by default.
+[ ] ع/En switches EVERY screen (text, direction, nav, chevrons, arrows, months/days, toasts, advisor replies) and survives reload.
+[ ] Home top row: Optimize, Upload House Plan (does nothing), language toggle — all on one line in both languages at 390px.
+[ ] Home chart: hover/tap any month shows the tooltip with electricity + water AED and updates the detail row.
+[ ] Energy: rooms expand; "+ أضف جهاز" form works (chips, inputs, live kWh/AED, validation, add, remove, totals update); AC 24° and technician toggle with toasts and undo.
+[ ] Water: floors switch; pins hover → tooltip; click → details with fixtures and totals; add/remove source; valve close/open toggles with toasts; offline S6 → order replacement.
+[ ] Advisor: chips switch problems; options select; action CTAs toggle with undo; steps panel opens; chat answers typed questions in both languages, suggestions work, links navigate, typing indicator shows.
+[ ] Forecast: compare card (May→Jul = +289 AED, +40%, top reasons leak +125, ACs +79, everyone home +35); tabs change charts, totals, drivers AND the weather card (Tomorrow / 7 day chips / 4 week chips + summary line); weather actions toggle with undo; chart points selectable.
+[ ] Sensors, SensorDetail (order/cancel), Store, Alerts, Optimize (toggles recompute KPIs, undo, save) all work.
+[ ] "بيانات محاكاة / Simulated data" visible on Forecast; "محاكاة" on Water.
+[ ] No external libraries beyond React/Tailwind (and the optional dynamic @google/genai import); no broken images; no console errors.

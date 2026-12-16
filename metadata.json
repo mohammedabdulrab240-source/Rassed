@@ -1,0 +1,6 @@
+{
+  "name": "NABD AI 360 | نبض",
+  "description": "Smart home energy and water management prototype for an Abu Dhabi villa — leak detection, bill analysis, and forecasting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
